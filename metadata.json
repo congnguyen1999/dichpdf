@@ -1,0 +1,8 @@
+{
+  "name": "PDF silaTranslator",
+  "description": "Dịch file PDF/HTML chuyên ngành Y khoa và Khoa học từ tiếng Anh sang tiếng Việt chuẩn với Gemini 3.6 Flash High.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

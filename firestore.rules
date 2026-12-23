@@ -1,0 +1,189 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything not explicitly matched below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidRole(role) {
+      return role == 'user';
+    }
+
+    function isValidTranslationMode(mode) {
+      return mode in [
+        'pdf_layout',
+        'zero_math',
+        'zero_svg',
+        'normal',
+        'bilingual',
+        'phase1',
+        'phase2',
+        'translated_pdf_to_html',
+        'beautify_translated_pdf'
+      ];
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && (data.photoURL == '' || data.photoURL.matches('^https://.*'))
+        && data.role is string
+        && isValidRole(data.role)
+        && data.translationCount is int
+        && data.translationCount >= 0
+        && data.translationCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTranslationRecord(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fileName is string
+        && data.fileName.size() >= 1
+        && data.fileName.size() <= 255
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && data.mode is string
+        && isValidTranslationMode(data.mode)
+        && data.model is string
+        && data.model.size() <= 100
+        && data.pageCount is int
+        && data.pageCount >= 0
+        && data.pageCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/profile/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && docId == 'info' && isOwner(userId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'translationCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'translationCount', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming())
+        && incoming().role == 'user'
+        && incoming().translationCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['translationCount', 'updatedAt'])
+            && incoming().translationCount == existing().translationCount + 1
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /users/{userId}/private/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && docId == 'info' && isOwner(userId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidUserPrivateInfo(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidUserPrivateInfo(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /translations/{translationId} {
+      allow get: if isSignedIn() && isValidId(translationId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(translationId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'fileName', 'title', 'mode', 'model', 'pageCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'fileName', 'title', 'mode', 'model', 'pageCount', 'createdAt', 'updatedAt'])
+        && isValidTranslationRecord(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/profile/info);
+      allow update: if isSignedIn()
+        && isValidId(translationId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidTranslationRecord(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(translationId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+  }
+}
